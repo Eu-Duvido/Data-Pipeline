@@ -30,6 +30,84 @@ from sqlalchemy.engine import Engine
 # DDL das views
 # ─────────────────────────────────────────────────────────────────────────────
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Views de gamificação da aplicação (tabelas: users, challenges,
+# challenge_participations, proofs).  Criadas via Flyway no boot do backend;
+# replicadas aqui para que o pipeline possa recriá-las com --step app-views.
+# ─────────────────────────────────────────────────────────────────────────────
+
+_APP_VIEWS: dict[str, str] = {
+
+    "vw_user_ranking": """
+        CREATE OR REPLACE VIEW vw_user_ranking AS
+        SELECT
+            u.id                                                                     AS user_id,
+            u.name                                                                   AS username,
+            u.profile_image_url                                                      AS avatar_url,
+            COALESCE(SUM(CASE WHEN pr.approved = TRUE THEN 1 ELSE 0 END), 0)        AS total_points,
+            ROW_NUMBER() OVER (
+                ORDER BY COALESCE(SUM(CASE WHEN pr.approved = TRUE THEN 1 ELSE 0 END), 0) DESC
+            )                                                                        AS ranking_position
+        FROM users u
+        LEFT JOIN challenge_participations cp ON cp.user_id = u.id
+        LEFT JOIN proofs pr                   ON pr.participation_id = cp.id
+        GROUP BY u.id, u.name, u.profile_image_url
+    """,
+
+    "vw_daily_points": """
+        CREATE OR REPLACE VIEW vw_daily_points AS
+        SELECT
+            DATE(pr.submitted_at)                                                    AS date,
+            cp.user_id,
+            cp.challenge_id,
+            SUM(CASE WHEN pr.approved = TRUE THEN 1 ELSE 0 END)                     AS points
+        FROM proofs pr
+        JOIN challenge_participations cp ON cp.id = pr.participation_id
+        GROUP BY DATE(pr.submitted_at), cp.user_id, cp.challenge_id
+    """,
+
+    "vw_challenge_metrics": """
+        CREATE OR REPLACE VIEW vw_challenge_metrics AS
+        SELECT
+            c.id                                                                     AS challenge_id,
+            c.title,
+            c.difficulty,
+            c.subject,
+            c.status,
+            COUNT(DISTINCT cp.user_id)                                               AS participant_count,
+            COUNT(DISTINCT CASE WHEN cp.status = 'COMPLETED'   THEN cp.user_id END) AS completed_count,
+            COUNT(DISTINCT CASE WHEN cp.status = 'IN_PROGRESS' THEN cp.user_id END) AS in_progress_count,
+            COUNT(pr.id)                                                             AS total_proofs,
+            COUNT(CASE WHEN pr.approved = TRUE THEN pr.id END)                      AS approved_proofs,
+            ROUND(COALESCE(AVG(cp.progress), 0), 2)                                 AS avg_progress
+        FROM challenges c
+        LEFT JOIN challenge_participations cp ON cp.challenge_id = c.id
+        LEFT JOIN proofs pr                   ON pr.participation_id = cp.id
+        GROUP BY c.id, c.title, c.difficulty, c.subject, c.status
+    """,
+
+    "vw_evidence_metrics": """
+        CREATE OR REPLACE VIEW vw_evidence_metrics AS
+        SELECT
+            COUNT(CASE WHEN pr.approved = TRUE                                         THEN 1 END) AS approved_count,
+            COUNT(CASE WHEN pr.approved = FALSE AND pr.rejection_reason IS NOT NULL    THEN 1 END) AS rejected_count,
+            COUNT(CASE WHEN pr.approved = FALSE AND pr.rejection_reason IS NULL        THEN 1 END) AS pending_count,
+            COUNT(*)                                                                               AS total_count,
+            ROUND(
+                COALESCE(
+                    100.0 * COUNT(CASE WHEN pr.approved = TRUE THEN 1 END) / NULLIF(COUNT(*), 0),
+                    0
+                ), 2
+            )                                                                                      AS approval_rate
+        FROM proofs pr
+    """,
+}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Views de análise educacional INEP (tabelas: dim_*, fact_*)
+# ─────────────────────────────────────────────────────────────────────────────
+
 _VIEWS: dict[str, str] = {
 
     # ── 1. Ranking de cursos por região ──────────────────────────────────────
@@ -264,12 +342,27 @@ class InsightEngine:
     # ── Setup ─────────────────────────────────────────────────────────────────
 
     def create_views(self) -> None:
-        """Cria ou atualiza todas as views de insight no banco MySQL."""
+        """Cria ou atualiza as views de análise INEP no banco MySQL."""
         with self._engine.begin() as conn:
             for view_name, ddl in _VIEWS.items():
                 logger.info(f"Criando view: {view_name}")
                 conn.execute(text(ddl))
         logger.success(f"{len(_VIEWS)} views criadas/atualizadas.")
+
+    def create_app_views(self) -> None:
+        """
+        Cria ou atualiza as views de gamificação da aplicação (vw_user_ranking,
+        vw_daily_points, vw_challenge_metrics, vw_evidence_metrics).
+
+        Requer que o backend Spring Boot já tenha executado as migrations Flyway
+        para que as tabelas users, challenges, challenge_participations e proofs
+        existam no banco.
+        """
+        with self._engine.begin() as conn:
+            for view_name, ddl in _APP_VIEWS.items():
+                logger.info(f"Criando view de app: {view_name}")
+                conn.execute(text(ddl))
+        logger.success(f"{len(_APP_VIEWS)} views de app criadas/atualizadas.")
 
     # ── Consultas públicas ────────────────────────────────────────────────────
 

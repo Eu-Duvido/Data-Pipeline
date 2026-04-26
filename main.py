@@ -118,10 +118,10 @@ def run_pipeline(steps: list[str] | None = None) -> None:
         summary = load_all(transformed, engine=engine)
         logger.info(f"Resumo de carga: {summary}")
 
-    # ── 4. Views de Insight ───────────────────────────────────────────────────
+    # ── 4. Views de Insight (INEP) ────────────────────────────────────────────
     if all_steps or "views" in steps:
         logger.info("═" * 50)
-        logger.info("ETAPA 4/4 — VIEWS DE INSIGHT")
+        logger.info("ETAPA 4/4 — VIEWS DE INSIGHT INEP")
         logger.info("═" * 50)
 
         engine = engine or build_engine()
@@ -130,6 +130,17 @@ def run_pipeline(steps: list[str] | None = None) -> None:
 
         # Exemplo: imprime o resumo geral do censo
         _print_sample_insights(insight)
+
+    # ── 5. Views de App (gamificação) ─────────────────────────────────────────
+    if "app-views" in (steps or []):
+        logger.info("═" * 50)
+        logger.info("ETAPA EXTRA — VIEWS DE APP (gamificação)")
+        logger.info("═" * 50)
+        logger.info("Requer que o backend Spring Boot já tenha rodado as migrations Flyway.")
+
+        engine = engine or build_engine()
+        insight = InsightEngine(engine)
+        insight.create_app_views()
 
     elapsed = time.perf_counter() - t0
     logger.success(f"Pipeline concluído em {elapsed:.1f}s")
@@ -175,13 +186,18 @@ Exemplos:
     parser.add_argument(
         "--step",
         nargs="+",
-        choices=["extract", "transform", "load", "views"],
-        help="Etapas a executar (padrão: todas)",
+        choices=["extract", "transform", "load", "views", "app-views"],
+        help="Etapas a executar (padrão: todas). 'app-views' cria as views de gamificação.",
     )
     parser.add_argument(
         "--insights-only",
         action="store_true",
-        help="Pula ETL e apenas cria/atualiza as views de insight",
+        help="Pula ETL e apenas cria/atualiza as views de insight INEP",
+    )
+    parser.add_argument(
+        "--app-views-only",
+        action="store_true",
+        help="Cria/atualiza apenas as views de gamificação do app (vw_user_ranking etc.)",
     )
     return parser.parse_args()
 
@@ -203,6 +219,10 @@ def main() -> None:
         insight = InsightEngine(engine)
         insight.create_views()
         _print_sample_insights(insight)
+    elif args.app_views_only:
+        engine = build_engine()
+        insight = InsightEngine(engine)
+        insight.create_app_views()
     else:
         run_pipeline(steps=args.step)
 
