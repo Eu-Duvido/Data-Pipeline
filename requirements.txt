@@ -9,26 +9,20 @@ numpy==1.26.4
 # ─────────────────────────────────────────────
 sqlalchemy==2.0.30
 pymysql==1.1.1
-cryptography==42.0.8          # required by PyMySQL for SSL connections
+cryptography==42.0.8
 
 # ─────────────────────────────────────────────
-# Environment & configuration
+# Environment & configuração
 # ─────────────────────────────────────────────
 python-dotenv==1.0.1
 
 # ─────────────────────────────────────────────
-# Logging & utilities
+# Logging
 # ─────────────────────────────────────────────
 loguru==0.7.2
-tqdm==4.66.4                  # progress bars during ETL
 
 # ─────────────────────────────────────────────
-# Data quality
+# API REST (para o back-end Java consumir)
 # ─────────────────────────────────────────────
-great-expectations==0.18.19   # optional — remove if not used
-
-# ─────────────────────────────────────────────
-# Dev / testing
-# ─────────────────────────────────────────────
-pytest==8.2.2
-pytest-cov==5.0.0
+fastapi==0.111.0
+uvicorn==0.30.1

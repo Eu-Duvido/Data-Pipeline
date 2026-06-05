@@ -27,15 +27,18 @@ from sqlalchemy import (
     Boolean,
     Column,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     SmallInteger,
     String,
     Text,
     UniqueConstraint,
+    func,
 )
-from sqlalchemy.dialects.mysql import MEDIUMINT, TINYINT
+from sqlalchemy.dialects.mysql import JSON, MEDIUMINT, TINYINT
 from sqlalchemy.orm import DeclarativeBase, relationship
 
 
@@ -519,4 +522,54 @@ class FactIESMetricas(Base):
     __table_args__ = (
         UniqueConstraint("id_ies", "id_tempo", name="uq_fact_ies_tempo"),
         Index("ix_ies_fact_tempo", "id_tempo"),
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# AI INSIGHTS — resultados gerados pelo StudentInsightEngine
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class AiInsight(Base):
+    """
+    Armazena os insights personalizados gerados pelo motor de IA para cada
+    combinação de perfil de usuário (curso × região × modalidade).
+
+    Granularidade: 1 linha = 1 insight gerado para 1 perfil em 1 momento.
+
+    O campo dados_grafico (JSON) contém as séries prontas para o front-end
+    renderizar gráficos sem precisar recalcular nada.
+    """
+    __tablename__ = "ai_insights"
+
+    id_insight     = Column(BigInteger,    primary_key=True, autoincrement=True)
+
+    # ── Perfil do usuário que gerou o insight ─────────────────────────────────
+    no_curso       = Column(String(255),   nullable=False, comment="Curso do usuário")
+    no_area_geral  = Column(String(255),   nullable=False, comment="Área CINE geral")
+    no_regiao      = Column(String(50),    nullable=False, comment="Região do usuário")
+    tp_modalidade  = Column(TINYINT,       nullable=False, comment="1=Presencial 2=EAD")
+    nu_ano_censo   = Column(SmallInteger,  nullable=True,  comment="Ano de referência do censo")
+
+    # ── Conteúdo do insight ───────────────────────────────────────────────────
+    tipo           = Column(String(50),    nullable=False,
+                            comment="competitividade | conclusao | modalidade")
+    titulo         = Column(String(255),   nullable=False)
+    descricao      = Column(Text,          nullable=False)
+    valor_destaque = Column(Numeric(8, 2), nullable=False, comment="Número principal do card")
+    unidade        = Column(String(100),   nullable=False, comment="Ex.: '% de ocupação'")
+    interpretacao  = Column(Text,          nullable=False, comment="Texto motivacional da IA")
+    dados_grafico  = Column(JSON,          nullable=False, comment="Séries para o front renderizar")
+    nivel          = Column(String(10),    nullable=False,
+                            comment="alto | medio | baixo — define a cor do card no front")
+
+    # ── Metadados ─────────────────────────────────────────────────────────────
+    dt_geracao     = Column(DateTime, nullable=False, server_default=func.now(),
+                            comment="Timestamp de quando o insight foi gerado")
+
+    __table_args__ = (
+        # Permite buscar todos os insights de um perfil específico rapidamente
+        Index("ix_ai_perfil",    "no_curso", "no_regiao", "tp_modalidade"),
+        Index("ix_ai_tipo",      "tipo"),
+        Index("ix_ai_nivel",     "nivel"),
+        Index("ix_ai_dt_geracao","dt_geracao"),
     )

@@ -12,8 +12,7 @@ venv/
 env/
 
 # Dados brutos (pesados demais para versionar)
-data/raw/
-data/processed/
+data/
 logs/
 
 # IDE

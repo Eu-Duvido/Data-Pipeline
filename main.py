@@ -6,14 +6,17 @@ Ponto de entrada do pipeline ETL do Study Challenge DW.
 Execução completa:
     python main.py
 
-Execução apenas de insights (banco já populado):
-    python main.py --insights-only
-
 Execução por etapa:
     python main.py --step extract
     python main.py --step transform
     python main.py --step load
     python main.py --step views
+
+Recriar apenas as views (banco já populado):
+    python main.py --insights-only
+
+Subir a API REST para o back-end Java:
+    uvicorn api.app:app --reload --port 8000
 """
 from __future__ import annotations
 
@@ -39,7 +42,7 @@ def _setup_logging() -> None:
     log_dir: Path = settings.logging.log_dir
     log_dir.mkdir(parents=True, exist_ok=True)
 
-    logger.remove()  # Remove handler padrão (stderr sem formato)
+    logger.remove()
     logger.add(
         sys.stdout,
         level=settings.logging.level,
@@ -84,18 +87,16 @@ def run_pipeline(steps: list[str] | None = None) -> None:
     transformed: dict = {}
     if all_steps or "transform" in steps:
         if df_cursos is None or df_ies is None:
-            logger.error("Transform requer dados extraídos. Execute com --step extract primeiro.")
+            logger.error("Transform requer dados extraídos. Execute --step extract primeiro.")
             sys.exit(1)
 
         logger.info("═" * 50)
         logger.info("ETAPA 2/4 — TRANSFORM")
         logger.info("═" * 50)
 
-        # Transforma cursos (produz dimensões geográficas e CINE)
         transformed_cursos = transform_cursos(df_cursos)
         transformed.update(transformed_cursos)
 
-        # Transforma IES (usa dim_municipio e dim_tempo já construídas)
         transformed_ies = transform_ies(
             df_ies,
             dim_municipio=transformed_cursos["dim_municipio"],
@@ -118,42 +119,38 @@ def run_pipeline(steps: list[str] | None = None) -> None:
         summary = load_all(transformed, engine=engine)
         logger.info(f"Resumo de carga: {summary}")
 
-    # ── 4. Views de Insight ───────────────────────────────────────────────────
+    # ── 4. Views ──────────────────────────────────────────────────────────────
     if all_steps or "views" in steps:
         logger.info("═" * 50)
-        logger.info("ETAPA 4/4 — VIEWS DE INSIGHT")
+        logger.info("ETAPA 4/4 — VIEWS")
         logger.info("═" * 50)
 
         engine = engine or build_engine()
         insight = InsightEngine(engine)
         insight.create_views()
-
-        # Exemplo: imprime o resumo geral do censo
-        _print_sample_insights(insight)
+        _print_sample(insight)
 
     elapsed = time.perf_counter() - t0
     logger.success(f"Pipeline concluído em {elapsed:.1f}s")
 
 
-def _print_sample_insights(insight: InsightEngine) -> None:
-    """Imprime uma amostra dos insights no terminal após a carga."""
-    logger.info("─── Amostra de Insights ───")
-
+def _print_sample(insight: InsightEngine) -> None:
+    """Imprime uma amostra dos dados no terminal após a carga."""
     try:
         resumo = insight.resumo_geral()
         if not resumo.empty:
-            logger.info(f"\n{resumo.to_string(index=False)}")
+            logger.info(f"\nResumo geral do censo:\n{resumo.to_string(index=False)}")
     except Exception as e:
-        logger.warning(f"Não foi possível carregar resumo geral: {e}")
+        logger.warning(f"Não foi possível carregar resumo: {e}")
 
     try:
-        top_cursos = insight.ranking_cursos_por_regiao(top_n=5)
-        if not top_cursos.empty:
+        top = insight.ranking_cursos_por_regiao(top_n=5)
+        if not top.empty:
             cols = ["no_regiao", "no_curso", "total_ingressantes", "pct_conclusao"]
-            available = [c for c in cols if c in top_cursos.columns]
-            logger.info(f"\nTop 5 cursos por região:\n{top_cursos[available].head(25).to_string(index=False)}")
+            available = [c for c in cols if c in top.columns]
+            logger.info(f"\nTop 5 cursos por região:\n{top[available].head(25).to_string(index=False)}")
     except Exception as e:
-        logger.warning(f"Não foi possível carregar ranking de cursos: {e}")
+        logger.warning(f"Não foi possível carregar ranking: {e}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -166,10 +163,11 @@ def _parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Exemplos:
-  python main.py                    # executa tudo
-  python main.py --step extract     # só extração
-  python main.py --step load views  # só carga + views
-  python main.py --insights-only    # só cria/atualiza as views
+  python main.py                      # executa o pipeline completo
+  python main.py --step extract       # só extração
+  python main.py --step load views    # só carga + views
+  python main.py --insights-only      # só recria as views (banco já populado)
+  uvicorn api.app:app --reload        # sobe a API REST para o back-end Java
         """,
     )
     parser.add_argument(
@@ -181,7 +179,7 @@ Exemplos:
     parser.add_argument(
         "--insights-only",
         action="store_true",
-        help="Pula ETL e apenas cria/atualiza as views de insight",
+        help="Pula o ETL e apenas recria as views no banco",
     )
     return parser.parse_args()
 
@@ -194,15 +192,15 @@ def main() -> None:
     logger.info("║  Study Challenge ETL — INEP 2024         ║")
     logger.info("║  Snowflake Schema → MySQL                ║")
     logger.info("╚══════════════════════════════════════════╝")
-    logger.info(f"Database: {settings.db.host}:{settings.db.port}/{settings.db.database}")
-    logger.info(f"Cursos CSV: {settings.paths.raw_cursos}")
-    logger.info(f"IES CSV:    {settings.paths.raw_ies}")
+    logger.info(f"Database : {settings.db.host}:{settings.db.port}/{settings.db.database}")
+    logger.info(f"Cursos   : {settings.paths.raw_cursos}")
+    logger.info(f"IES      : {settings.paths.raw_ies}")
 
     if args.insights_only:
         engine = build_engine()
         insight = InsightEngine(engine)
         insight.create_views()
-        _print_sample_insights(insight)
+        _print_sample(insight)
     else:
         run_pipeline(steps=args.step)
 
